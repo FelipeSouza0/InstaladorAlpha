@@ -17,7 +17,7 @@ $motorInstalacao = {
     }
 
     function Executar-Etapa($numero, $nome, [scriptblock]$acao) {
-        Registrar 'Etapa' $nome (($numero - 1) * 10)
+        Registrar 'Etapa' $nome ([int][Math]::Floor(100 * ($numero - 1) / $totalEtapas))
         if ($opcoes.Simular) {
             Start-Sleep -Milliseconds 250
             return
@@ -32,14 +32,22 @@ $motorInstalacao = {
     }
 
     $programas = @(
-        @{ Nome = 'A7 PDV'; Arquivo = 'a7pdv.exe'; Argumentos = '-q'; Link = 'aHR0cHM6Ly93d3cuZHJvcGJveC5jb20vc2NsL2ZpLzRhbzRpazR3aWZ1enk0Z3lmYmM5Yy9BN1BoYXJtYS1QRFYtMy4xMDQuMTEuMC5leGU/cmxrZXk9enV1Mzk4cjIxbXZ6amxlOTl1cGlseTRwaiZzdD1iZ252eDl5NSZkbD0x' },
-        @{ Nome = 'A7 Retaguarda'; Arquivo = 'a7retag.exe'; Argumentos = '-q'; Link = 'aHR0cHM6Ly9kb3dubG9hZC5hNy5uZXQuYnIvYXJxdWl2b3MvSW5zdGFsYWRvcl9BN1BoYXJtYS5leGU=' },
-        @{ Nome = 'Notepad++'; Arquivo = 'npp.exe'; Argumentos = '/S'; Link = 'aHR0cHM6Ly93d3cuZHJvcGJveC5jb20vc2NsL2ZpL3dvdm5jZHZiMnA4cnA5Mmw2anVkMC9ucHAuOC45LjYuMi5JbnN0YWxsZXIueDY0LmV4ZT9ybGtleT1zdjR1ejFoMmt0MWthcTlhcWY4enN1dHpjJnN0PXVpZDV3MHUwJmRsPTE=' }
+        @{ Id = 'PDV'; Nome = 'A7 PDV'; Arquivo = 'a7pdv.exe'; Argumentos = '-q'; Link = 'aHR0cHM6Ly93d3cuZHJvcGJveC5jb20vc2NsL2ZpLzRhbzRpazR3aWZ1enk0Z3lmYmM5Yy9BN1BoYXJtYS1QRFYtMy4xMDQuMTEuMC5leGU/cmxrZXk9enV1Mzk4cjIxbXZ6amxlOTl1cGlseTRwaiZzdD1iZ252eDl5NSZkbD0x' },
+        @{ Id = 'Retaguarda'; Nome = 'A7 Retaguarda'; Arquivo = 'a7retag.exe'; Argumentos = '-q'; Link = 'aHR0cHM6Ly9kb3dubG9hZC5hNy5uZXQuYnIvYXJxdWl2b3MvSW5zdGFsYWRvcl9BN1BoYXJtYS5leGU=' },
+        @{ Id = 'Notepad'; Nome = 'Notepad++'; Arquivo = 'npp.exe'; Argumentos = '/S'; Link = 'aHR0cHM6Ly93d3cuZHJvcGJveC5jb20vc2NsL2ZpL3dvdm5jZHZiMnA4cnA5Mmw2anVkMC9ucHAuOC45LjYuMi5JbnN0YWxsZXIueDY0LmV4ZT9ybGtleT1zdjR1ejFoMmt0MWthcTlhcWY4enN1dHpjJnN0PXVpZDV3MHUwJmRsPTE=' }
     )
+
+    $selecionados = @($programas | Where-Object { $_.Id -in $opcoes.Programas })
+    if ($selecionados.Count -eq 0) {
+        throw 'Selecione pelo menos um programa para instalar.'
+    }
+    $configurarSistema = ('PDV' -in $selecionados.Id -or 'Retaguarda' -in $selecionados.Id)
+    $configurarCaixa = ($opcoes.ConfigurarPDV -and 'PDV' -in $selecionados.Id)
+    $totalEtapas = 2 * $selecionados.Count + [int]$configurarSistema + [int]$configurarCaixa + 1
 
     try {
         $numero = 0
-        foreach ($programa in $programas) {
+        foreach ($programa in $selecionados) {
             $numero++
             Executar-Etapa $numero "Baixando $($programa.Nome)" {
                 if (-not $trabalho.PastaCriada) {
@@ -71,7 +79,7 @@ $motorInstalacao = {
             }
         }
 
-        foreach ($programa in $programas) {
+        foreach ($programa in $selecionados) {
             $numero++
             Executar-Etapa $numero "Instalando $($programa.Nome)" {
                 $destino = Join-Path $trabalho.Pasta $programa.Arquivo
@@ -87,36 +95,40 @@ $motorInstalacao = {
             }
         }
 
-        Executar-Etapa 7 'Configurando os arquivos .jvmargs' {
-            $argumentosJvm = @(
-                '-DdesabilitaAlertaLogsDeEventosNaoLidos'
-                '-DdesabilitaAlertaNFCeRejeitada'
-                '-DdesabilitaAlertaSincronizacaoParada'
-            )
-            $arquivosJvmArgs = @(Get-ChildItem -Path 'C:\Alpha7' -Filter '*.jvmargs' -Recurse -File -ErrorAction SilentlyContinue)
-            if ($arquivosJvmArgs.Count -eq 0) {
-                Avisar 'Nenhum arquivo .jvmargs foi encontrado em C:\Alpha7.'
-            }
-            foreach ($arquivoJvmArgs in $arquivosJvmArgs) {
-                $conteudoJvmArgs = @(Get-Content -LiteralPath $arquivoJvmArgs.FullName)
-                $argumentosFaltantes = @($argumentosJvm | Where-Object {
-                    $argumentoVerificado = $_
-                    -not ($conteudoJvmArgs | Where-Object { $_.Trim() -eq $argumentoVerificado })
-                })
-                if ($argumentosFaltantes.Count -gt 0) {
-                    $conteudoBrutoJvmArgs = [System.IO.File]::ReadAllText($arquivoJvmArgs.FullName)
-                    if ($conteudoBrutoJvmArgs.Length -gt 0 -and -not ($conteudoBrutoJvmArgs.EndsWith("`n"))) {
-                        # Add-Content uses the existing BOM, if present, for the new line.
-                        Add-Content -LiteralPath $arquivoJvmArgs.FullName -Value ([Environment]::NewLine) -NoNewline
-                    }
-                    Add-Content -LiteralPath $arquivoJvmArgs.FullName -Value $argumentosFaltantes
+        if ($configurarSistema) {
+            $numero++
+            Executar-Etapa $numero 'Configurando os arquivos .jvmargs' {
+                $argumentosJvm = @(
+                    '-DdesabilitaAlertaLogsDeEventosNaoLidos'
+                    '-DdesabilitaAlertaNFCeRejeitada'
+                    '-DdesabilitaAlertaSincronizacaoParada'
+                )
+                $arquivosJvmArgs = @(Get-ChildItem -Path 'C:\Alpha7' -Filter '*.jvmargs' -Recurse -File -ErrorAction SilentlyContinue)
+                if ($arquivosJvmArgs.Count -eq 0) {
+                    Avisar 'Nenhum arquivo .jvmargs foi encontrado em C:\Alpha7.'
                 }
-                Registrar 'Info' "Arquivo verificado: $($arquivoJvmArgs.FullName)"
+                foreach ($arquivoJvmArgs in $arquivosJvmArgs) {
+                    $conteudoJvmArgs = @(Get-Content -LiteralPath $arquivoJvmArgs.FullName)
+                    $argumentosFaltantes = @($argumentosJvm | Where-Object {
+                        $argumentoVerificado = $_
+                        -not ($conteudoJvmArgs | Where-Object { $_.Trim() -eq $argumentoVerificado })
+                    })
+                    if ($argumentosFaltantes.Count -gt 0) {
+                        $conteudoBrutoJvmArgs = [System.IO.File]::ReadAllText($arquivoJvmArgs.FullName)
+                        if ($conteudoBrutoJvmArgs.Length -gt 0 -and -not ($conteudoBrutoJvmArgs.EndsWith("`n"))) {
+                            # Add-Content uses the existing BOM, if present, for the new line.
+                            Add-Content -LiteralPath $arquivoJvmArgs.FullName -Value ([Environment]::NewLine) -NoNewline
+                        }
+                        Add-Content -LiteralPath $arquivoJvmArgs.FullName -Value $argumentosFaltantes
+                    }
+                    Registrar 'Info' "Arquivo verificado: $($arquivoJvmArgs.FullName)"
+                }
             }
         }
 
-        if ($opcoes.ConfigurarPDV) {
-            Executar-Etapa 8 'Configurando o PDV' {
+        if ($configurarCaixa) {
+            $numero++
+            Executar-Etapa $numero 'Configurando o PDV' {
                 $ipDigitado = $opcoes.Servidor
                 $caixaDigitado = $opcoes.Caixa
                 $ipImpressora = $opcoes.Impressora
@@ -142,7 +154,8 @@ $motorInstalacao = {
             Registrar 'Info' 'Configuracao do PDV ignorada.'
         }
 
-        Executar-Etapa 9 'Criando os tres atalhos na Area de Trabalho' {
+        $numero++
+        Executar-Etapa $numero 'Criando os tres atalhos na Area de Trabalho' {
             $desktop = [Environment]::GetFolderPath('Desktop')
             if ([string]::IsNullOrWhiteSpace($desktop) -or -not (Test-Path -LiteralPath $desktop -PathType Container)) {
                 throw 'A Area de Trabalho do usuario nao foi encontrada.'
@@ -220,12 +233,16 @@ finally {
     $identidade.Dispose()
 }
 
-$azul = [System.Drawing.Color]::FromArgb(15, 36, 72)
-$verde = [System.Drawing.Color]::FromArgb(0, 103, 61)
+$azul = [System.Drawing.Color]::FromArgb(19, 41, 73)
+$destaque = [System.Drawing.Color]::FromArgb(21, 93, 202)
+$azulClaro = [System.Drawing.Color]::FromArgb(231, 241, 255)
 $branco = [System.Drawing.Color]::White
-$cinza = [System.Drawing.Color]::FromArgb(73, 88, 108)
+$cinza = [System.Drawing.Color]::FromArgb(77, 94, 118)
 $alerta = [System.Drawing.Color]::FromArgb(155, 58, 18)
-$fundo = [System.Drawing.Color]::FromArgb(242, 246, 251)
+$fundo = [System.Drawing.Color]::FromArgb(241, 245, 251)
+$linhaSuave = [System.Drawing.Color]::FromArgb(218, 228, 241)
+$fonteSecao = [System.Drawing.Font]::new('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+$fonteAuxiliar = [System.Drawing.Font]::new('Segoe UI', 9)
 
 function Novo-Controle($tipo, $pai, $texto, $x, $y, $largura, $altura) {
     $controle = New-Object ("System.Windows.Forms." + $tipo)
@@ -240,22 +257,26 @@ $janela.SuspendLayout()
 $janela.Text = 'A7 Pharma | Instalador'
 $janela.AutoScaleDimensions = [System.Drawing.SizeF]::new(96, 96)
 $janela.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-$janela.ClientSize = [System.Drawing.Size]::new(680, 602)
+$janela.ClientSize = [System.Drawing.Size]::new(704, 650)
 $janela.StartPosition = 'CenterScreen'
 $janela.FormBorderStyle = 'FixedDialog'
 $janela.MaximizeBox = $false
 $janela.Font = [System.Drawing.Font]::new('Segoe UI', 10)
 $janela.BackColor = $fundo
 $janela.ForeColor = $azul
-$janela.AutoScroll = $true
 
-$cabecalho = Novo-Controle Panel $janela '' 0 0 680 90
+$cabecalho = Novo-Controle Panel $janela '' 0 0 704 108
+$cabecalho.Anchor = 'Top, Left, Right'
 $cabecalho.BackColor = $branco
-$cabecalhoLinha = Novo-Controle Panel $cabecalho '' 0 86 680 4
-$cabecalhoLinha.BackColor = $verde
+$cabecalhoLinha = Novo-Controle Panel $cabecalho '' 0 107 704 1
+$cabecalhoLinha.Anchor = 'Top, Left, Right'
+$cabecalhoLinha.BackColor = $linhaSuave
+$conteudoJanela = Novo-Controle Panel $janela '' 0 108 704 542
+$conteudoJanela.Anchor = 'Top, Bottom, Left, Right'
+$conteudoJanela.AutoScroll = $true
 
 # Logo enviada pelo usuario, incorporada para manter um unico .ps1.
-$logo = Novo-Controle PictureBox $cabecalho '' 24 11 94 64
+$logo = Novo-Controle PictureBox $cabecalho '' 25 22 84 62
 $logo.SizeMode = 'Zoom'
 $memoriaLogo = [System.IO.MemoryStream]::new([Convert]::FromBase64String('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
@@ -273,59 +294,159 @@ finally {
     $memoriaLogo.Dispose()
 }
 
-$titulo = Novo-Controle Label $cabecalho 'Instalador A7 Pharma' 136 12 520 37
-$titulo.Font = [System.Drawing.Font]::new('Segoe UI', 19, [System.Drawing.FontStyle]::Bold)
-$subtitulo = Novo-Controle Label $cabecalho 'PDV, Retaguarda, Notepad++ e atalhos em um só lugar.' 137 53 519 22
+$rotuloProduto = Novo-Controle Label $cabecalho 'ALPHA7  /  INSTALAÇÃO' 125 14 544 22
+$rotuloProduto.Font = $fonteSecao
+$rotuloProduto.ForeColor = $destaque
+$titulo = Novo-Controle Label $cabecalho 'Instalador A7 Pharma' 123 34 551 42
+$titulo.Font = [System.Drawing.Font]::new('Segoe UI', 23, [System.Drawing.FontStyle]::Bold)
+$subtitulo = Novo-Controle Label $cabecalho 'Escolha os programas para esta estação.' 125 78 549 21
 $subtitulo.ForeColor = $cinza
 
-$null = Novo-Controle Label $janela 'Senha de autorização' 24 103 310 22
-$senha = Novo-Controle TextBox $janela '' 24 127 310 26
+$rotuloSenha = Novo-Controle Label $conteudoJanela 'Senha de autorização' 24 14 310 23
+$rotuloSenha.Font = $fonteSecao
+$senha = Novo-Controle TextBox $conteudoJanela '' 24 39 310 28
+$senha.AccessibleName = 'Senha de autorização'
+$senha.BorderStyle = 'FixedSingle'
 $senha.PasswordChar = [char]'*'
-$permissao = Novo-Controle Label $janela '' 350 124 306 35
-$permissao.ForeColor = $cinza
+$permissao = Novo-Controle Label $conteudoJanela '' 380 38 296 28
+$permissao.Font = $fonteAuxiliar
+$permissao.TextAlign = 'MiddleCenter'
+$permissao.BackColor = $azulClaro
+$permissao.ForeColor = $azul
 if ($administrador) {
     $permissao.Text = 'Executando como administrador'
 }
 else {
-    $permissao.Text = 'Sem administrador: somente simulação'
+    $permissao.Text = 'Sem administrador · Somente simulação'
+    $permissao.BackColor = [System.Drawing.Color]::FromArgb(255, 241, 229)
     $permissao.ForeColor = $alerta
 }
 
-$configurarPDV = Novo-Controle CheckBox $janela 'Configurar o PDV agora' 24 163 630 28
-$campos = Novo-Controle Panel $janela '' 24 194 632 110
+$escolhas = Novo-Controle Panel $conteudoJanela '' 24 79 652 163
+$escolhas.BackColor = $branco
+$escolhas.AccessibleName = 'Programas'
+$rotuloProgramas = Novo-Controle Label $escolhas 'O que você quer instalar?' 11 10 390 24
+$rotuloProgramas.Font = $fonteSecao
+$contador = Novo-Controle Label $escolhas 'Nenhum selecionado' 432 10 205 24
+$contador.ForeColor = $cinza
+$contador.TextAlign = 'MiddleRight'
+$contador.Font = $fonteAuxiliar
+$opcoesPrograma = @{}
+$linhaPrograma = 42
+foreach ($definicao in @(
+    @{ Id = 'PDV'; Nome = 'A7 PDV' },
+    @{ Id = 'Retaguarda'; Nome = 'A7 Retaguarda' },
+    @{ Id = 'Notepad'; Nome = 'Notepad++' }
+)) {
+    $opcao = Novo-Controle RadioButton $escolhas "Instalar $($definicao.Nome)" 12 $linhaPrograma 628 32
+    # Cada botão alterna sozinho, sem desmarcar os outros programas.
+    $opcao.AutoCheck = $false
+    $opcao.Checked = $false
+    $opcao.TabStop = $true
+    $opcao.Padding = [System.Windows.Forms.Padding]::new(10, 0, 0, 0)
+    $opcao.BackColor = $fundo
+    $opcao.Add_Click({
+        param($botao, $evento)
+        $botao.Checked = -not $botao.Checked
+    })
+    $opcoesPrograma[$definicao.Id] = $opcao
+    $linhaPrograma += 37
+}
+
+$painelPDV = Novo-Controle Panel $conteudoJanela '' 24 252 652 57
+$painelPDV.BackColor = $branco
+$configurarPDV = Novo-Controle CheckBox $painelPDV 'Configurar o PDV agora' 12 5 628 27
+$configurarPDV.Font = $fonteSecao
+$configurarPDV.Enabled = $opcoesPrograma['PDV'].Checked
+$campos = Novo-Controle Panel $painelPDV '' 12 37 628 112
 $null = Novo-Controle Label $campos 'IP do servidor (ex.: 192.168.0.10)' 0 0 306 22
 $servidor = Novo-Controle TextBox $campos '' 0 24 306 26
-$null = Novo-Controle Label $campos 'Número do caixa (ex.: 01)' 324 0 308 22
-$caixa = Novo-Controle TextBox $campos '' 324 24 308 26
+$null = Novo-Controle Label $campos 'Número do caixa (ex.: 01)' 324 0 304 22
+$caixa = Novo-Controle TextBox $campos '' 324 24 304 26
 $null = Novo-Controle Label $campos 'IP ou nome do computador da impressora' 0 55 306 22
 $impressora = Novo-Controle TextBox $campos '' 0 79 306 26
-$null = Novo-Controle Label $campos 'Compartilhamento da impressora (ex.: epson)' 324 55 308 22
-$compartilhamento = Novo-Controle TextBox $campos '' 324 79 308 26
+$null = Novo-Controle Label $campos 'Compartilhamento da impressora (ex.: epson)' 324 55 304 22
+$compartilhamento = Novo-Controle TextBox $campos '' 324 79 304 26
 $campos.Visible = $false
-$dica = Novo-Controle Label $janela 'Se deixar desmarcado, o pdv.properties não será alterado.' 24 198 632 24
+$dica = Novo-Controle Label $painelPDV 'Marque Instalar A7 PDV para habilitar a configuração do caixa.' 13 31 625 21
 $dica.ForeColor = $cinza
+$dica.Font = $fonteAuxiliar
 
-$status = Novo-Controle Label $janela 'Aguardando para iniciar.' 24 310 632 23
-$progresso = Novo-Controle ProgressBar $janela '' 24 335 632 16
-$null = Novo-Controle Label $janela 'Registro da execução' 24 365 632 22
-$registro = Novo-Controle TextBox $janela '' 24 390 632 140
+$areaExecucao = Novo-Controle Panel $conteudoJanela '' 24 320 652 216
+$areaExecucao.BackColor = $branco
+$rotuloExecucao = Novo-Controle Label $areaExecucao 'Progresso da execução' 12 9 610 21
+$rotuloExecucao.Font = $fonteSecao
+$status = Novo-Controle Label $areaExecucao 'Aguardando para iniciar.' 12 32 573 20
+$status.Font = $fonteAuxiliar
+$percentualExecucao = Novo-Controle Label $areaExecucao '0%' 587 31 53 21
+$percentualExecucao.TextAlign = 'MiddleRight'
+$percentualExecucao.ForeColor = $destaque
+$percentualExecucao.Font = $fonteSecao
+$trilhoProgresso = Novo-Controle Panel $areaExecucao '' 12 57 628 7
+$trilhoProgresso.BackColor = $linhaSuave
+$preenchimento = Novo-Controle Panel $trilhoProgresso '' 0 0 0 7
+$preenchimento.BackColor = $destaque
+$preenchimento.Anchor = 'Top, Bottom, Left'
+$rotuloRegistro = Novo-Controle Label $areaExecucao 'Registro da execução' 12 74 628 20
+$rotuloRegistro.Font = $fonteAuxiliar
+$rotuloRegistro.ForeColor = $cinza
+$registro = Novo-Controle TextBox $areaExecucao '' 12 97 628 65
 $registro.Multiline = $true
-$registro.Size = [System.Drawing.Size]::new(632, 140)
+$registro.Size = [System.Drawing.Size]::new(628, 65)
 $registro.ReadOnly = $true
 $registro.ScrollBars = 'Vertical'
-$registro.BackColor = $branco
+$registro.BackColor = $fundo
+$registro.BorderStyle = 'None'
+$registro.AccessibleName = 'Registro da execução'
+$registro.Font = $fonteAuxiliar
 
-$simular = Novo-Controle Button $janela 'Simular' 24 544 128 38
-$instalar = Novo-Controle Button $janela 'Iniciar instalação' 164 544 178 38
-$instalar.FlatStyle = 'Flat'
-$instalar.BackColor = $verde
-$instalar.ForeColor = $branco
+$fechar = Novo-Controle Button $areaExecucao 'Fechar' 12 171 104 35
+$simular = Novo-Controle Button $areaExecucao 'Simular' 346 171 121 35
+$instalar = Novo-Controle Button $areaExecucao 'Iniciar instalação' 478 171 162 35
+foreach ($botaoAcao in @($fechar, $simular, $instalar)) {
+    $botaoAcao.FlatStyle = 'Flat'
+    $botaoAcao.UseVisualStyleBackColor = $false
+    $botaoAcao.FlatAppearance.BorderColor = $linhaSuave
+    $botaoAcao.FlatAppearance.MouseOverBackColor = $azulClaro
+}
+$simular.ForeColor = $destaque
+$simular.BackColor = $azulClaro
+$simular.Font = $fonteSecao
+$instalar.Font = $fonteSecao
 $instalar.Enabled = $administrador
-$fechar = Novo-Controle Button $janela 'Fechar' 548 544 108 38
 
-$estado = @{ Motor = $null; Execucao = $null; Eventos = $null }
+$estado = @{ Motor = $null; Execucao = $null; Eventos = $null; Percentual = 0; CamposAbertos = $false }
 $timer = [System.Windows.Forms.Timer]::new()
 $timer.Interval = 120
+
+function Estilizar-BotaoInstalar {
+    $instalar.BackColor = if ($instalar.Enabled) { $destaque } else { $fundo }
+    $instalar.ForeColor = if ($instalar.Enabled) { $branco } else { $cinza }
+    $instalar.FlatAppearance.BorderColor = if ($instalar.Enabled) { $destaque } else { $linhaSuave }
+    $instalar.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(15, 72, 165)
+}
+Estilizar-BotaoInstalar
+
+function Atualizar-Progresso([int]$valor) {
+    $estado.Percentual = $valor
+    $percentualExecucao.Text = "$valor%"
+    $preenchimento.Width = [int][Math]::Round($trilhoProgresso.ClientSize.Width * $valor / 100)
+}
+$trilhoProgresso.Add_SizeChanged({ Atualizar-Progresso $estado.Percentual })
+
+function Atualizar-Selecao {
+    $qtd = 0
+    foreach ($seletor in $opcoesPrograma.Values) {
+        if ($seletor.Checked) { $qtd++ }
+        $seletor.BackColor = if ($seletor.Checked) { $azulClaro } else { $fundo }
+    }
+    $contador.Text = switch ($qtd) {
+        0 { 'Nenhum selecionado' }
+        1 { '1 selecionado' }
+        default { "$qtd selecionados" }
+    }
+}
+foreach ($seletor in $opcoesPrograma.Values) { $seletor.Add_CheckedChanged({ Atualizar-Selecao }) }
 
 function Mostrar-Registro($mensagem) {
     $registro.AppendText(('[{0:HH:mm:ss}] {1}' -f (Get-Date), $mensagem) + [Environment]::NewLine)
@@ -336,7 +457,7 @@ function Ler-Eventos {
     while ($estado.Eventos.TryDequeue([ref]$evento)) {
         if ($evento.Tipo -eq 'Etapa') {
             $status.Text = $evento.Mensagem
-            $progresso.Value = $evento.Percentual
+            Atualizar-Progresso $evento.Percentual
         }
         if ($evento.Tipo -eq 'Aviso') {
             Mostrar-Registro ('AVISO: ' + $evento.Mensagem)
@@ -349,10 +470,12 @@ function Ler-Eventos {
 
 function Ativar-Campos([bool]$livre) {
     $senha.Enabled = $livre
-    $configurarPDV.Enabled = $livre
+    $escolhas.Enabled = $livre
+    $configurarPDV.Enabled = $livre -and $opcoesPrograma['PDV'].Checked
     $campos.Enabled = $livre
     $simular.Enabled = $livre
     $instalar.Enabled = $livre -and $administrador
+    Estilizar-BotaoInstalar
     $fechar.Enabled = $livre
 }
 
@@ -361,6 +484,11 @@ function Iniciar-Fluxo([bool]$teste) {
         return
     }
     $status.ForeColor = $alerta
+    $programasEscolhidos = @($opcoesPrograma.Keys | Where-Object { $opcoesPrograma[$_].Checked })
+    if ($programasEscolhidos.Count -eq 0) {
+        $status.Text = 'Selecione pelo menos um programa para instalar.'
+        return
+    }
     $senhaCorreta = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('c3VwZXJ0dXg='))
     if ($senha.Text -cne $senhaCorreta) {
         $status.Text = 'Senha de autorização incorreta.'
@@ -370,7 +498,8 @@ function Iniciar-Fluxo([bool]$teste) {
     }
     $opcoes = @{
         Simular = $teste
-        ConfigurarPDV = $configurarPDV.Checked
+        Programas = $programasEscolhidos
+        ConfigurarPDV = $configurarPDV.Checked -and $opcoesPrograma['PDV'].Checked
         Servidor = $servidor.Text.Trim()
         Caixa = $caixa.Text.Trim()
         Impressora = $impressora.Text.Trim()
@@ -388,7 +517,7 @@ function Iniciar-Fluxo([bool]$teste) {
     $senha.Clear()
     Ativar-Campos $false
     $registro.Clear()
-    $progresso.Value = 0
+    Atualizar-Progresso 0
     $status.ForeColor = $azul
     if ($teste) {
         $status.Text = 'Simulação: nenhum instalador ou arquivo será alterado.'
@@ -423,7 +552,7 @@ $timer.Add_Tick({
     try {
         $resultado = @($estado.Motor.EndInvoke($estado.Execucao))
         Ler-Eventos
-        $progresso.Value = 100
+        Atualizar-Progresso 100
         switch ($resultado[-1]) {
             'Simulado' { $status.Text = 'Simulação concluída. Nada foi instalado ou alterado.' }
             'Avisos' {
@@ -450,8 +579,27 @@ $timer.Add_Tick({
 })
 
 $configurarPDV.Add_CheckedChanged({
-    $campos.Visible = $configurarPDV.Checked
-    $dica.Visible = -not $configurarPDV.Checked
+    $aberto = $configurarPDV.Checked
+    if ($aberto -ne $estado.CamposAbertos) {
+        $deslocamento = if ($aberto) { $campos.Height } else { -$campos.Height }
+        $conteudoJanela.SuspendLayout()
+        $areaExecucao.Top += $deslocamento
+        $painelPDV.Height += $deslocamento
+        $campos.Visible = $aberto
+        $dica.Visible = -not $aberto
+        $estado.CamposAbertos = $aberto
+        $conteudoJanela.ResumeLayout()
+    }
+})
+$opcoesPrograma['PDV'].Add_CheckedChanged({
+    $vaiInstalarPDV = $opcoesPrograma['PDV'].Checked
+    $configurarPDV.Enabled = $vaiInstalarPDV
+    if (-not $vaiInstalarPDV) { $configurarPDV.Checked = $false }
+    $dica.Text = if ($vaiInstalarPDV) {
+        'Se deixar desmarcado, o pdv.properties não será alterado.'
+    } else {
+        'Marque Instalar A7 PDV para habilitar a configuração do caixa.'
+    }
 })
 $simular.Add_Click({ Iniciar-Fluxo $true })
 $instalar.Add_Click({ Iniciar-Fluxo $false })
@@ -460,7 +608,12 @@ $janela.Add_FormClosing({
     param($origem, $fechamento)
     if ($null -ne $estado.Motor) { $fechamento.Cancel = $true }
 })
-$janela.Add_Shown({ $senha.Focus() | Out-Null })
+$janela.Add_Shown({
+    $areaUtil = [System.Windows.Forms.Screen]::FromControl($janela).WorkingArea
+    if ($janela.Height -gt $areaUtil.Height - 12) { $janela.Height = $areaUtil.Height - 12 }
+    if ($janela.Width -gt $areaUtil.Width - 12) { $janela.Width = $areaUtil.Width - 12 }
+    $senha.Focus() | Out-Null
+})
 $janela.ResumeLayout($false)
 
 try {
@@ -470,4 +623,6 @@ finally {
     $timer.Dispose()
     $logo.Image.Dispose()
     $janela.Dispose()
+    $fonteSecao.Dispose()
+    $fonteAuxiliar.Dispose()
 }
